@@ -7,6 +7,26 @@ export function messageSummary(message) {
   return { kind: "other", text: "رسالة غير نصية" };
 }
 
+function phoneDigits(address) {
+  return /^(\d{5,20})(?::\d+)?@s\.whatsapp\.net$/.exec(String(address || ""))?.[1] || "";
+}
+
+// WhatsApp may hide the sender's number behind a privacy id (@lid). The real number and the
+// WhatsApp display name are reported only when WhatsApp itself provides them; never guessed.
+export async function senderInfo(msg, lookupPhone) {
+  const key = msg?.key || {};
+  let phone = phoneDigits(key.remoteJid) || phoneDigits(key.remoteJidAlt) || phoneDigits(key.senderPn);
+  if (!phone && lookupPhone) {
+    try {
+      phone = phoneDigits(await lookupPhone(key.remoteJid));
+    } catch {
+      phone = "";
+    }
+  }
+  const name = String(msg?.pushName || "").trim().slice(0, 100);
+  return { ...(phone ? { senderPhone: phone } : {}), ...(name ? { senderName: name } : {}) };
+}
+
 // Failed sends must never appear as outgoing messages in the developer log.
 export async function sendAndRecord(send, record) {
   const sent = await send();

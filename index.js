@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { publicUrl } from "./hosting.js";
-import { messageSummary, sendAndRecord } from "./relay.js";
+import { messageSummary, senderInfo, sendAndRecord } from "./relay.js";
 
 import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from "baileys";
 import pino from "pino";
@@ -150,7 +150,8 @@ async function answer(sock, msg) {
   const jid = msg.key.remoteJid;
   const text = textOf(msg.message).trim();
   const summary = messageSummary(msg.message);
-  await recordMessage({ eventId: `${jid}:${msg.key.id}:incoming`, phone: jid, direction: "incoming", text: summary.text, kind: summary.kind });
+  const who = await senderInfo(msg, (id) => sock.signalRepository?.lidMapping?.getPNForLID?.(id));
+  await recordMessage({ eventId: `${jid}:${msg.key.id}:incoming`, phone: jid, direction: "incoming", text: summary.text, kind: summary.kind, ...who });
   if (!text) return;
 
   const { reply, delayMs } = await api("POST", "/lookup", { text, phone: jid });
@@ -168,9 +169,9 @@ async function answer(sock, msg) {
     const res = await fetch(reply.imageUrl);
     if (!res.ok) throw new Error(`certificate image -> ${res.status}`);
     const image = Buffer.from(await res.arrayBuffer());
-    await sendAndRecord(() => sock.sendMessage(jid, { image, caption: reply.text }), (sent) => recordOutgoing(jid, msg, sent, reply.text, "image"));
+    await sendAndRecord(() => sock.sendMessage(jid, { image, caption: reply.text }), (sent) => recordOutgoing(jid, msg, sent, reply.text, "image", who));
   } else {
-    await sendAndRecord(() => sock.sendMessage(jid, { text: reply.text }), (sent) => recordOutgoing(jid, msg, sent, reply.text, "text"));
+    await sendAndRecord(() => sock.sendMessage(jid, { text: reply.text }), (sent) => recordOutgoing(jid, msg, sent, reply.text, "text", who));
   }
 }
 
@@ -188,8 +189,8 @@ async function recordMessage(event) {
   }
 }
 
-function recordOutgoing(jid, original, sent, text, kind) {
-  return recordMessage({ eventId: `${jid}:${sent?.key?.id || `${original.key.id}:reply`}:outgoing`, phone: jid, direction: "outgoing", text, kind });
+function recordOutgoing(jid, original, sent, text, kind, who) {
+  return recordMessage({ eventId: `${jid}:${sent?.key?.id || `${original.key.id}:reply`}:outgoing`, phone: jid, direction: "outgoing", text, kind, ...who });
 }
 
 async function connect() {
